@@ -27,11 +27,16 @@ struct AvatarView: View {
 
     var body: some View {
         // The character is drawn once per state, motion is a layer animation in Core Animation.
+        // The newer styles have no layer motion: a nested hosting view around their ticking timeline would re-lay-out on every frame.
+        if style.isExtra {
+            ExtraAvatar(seed: seed, state: state, style: style, size: size, animated: animated, stillTime: stillTime)
+                .frame(width: size, height: size)
+                .overlay(alignment: .topTrailing) { StateBadge(state: state, size: size, animated: animated) }
+                .accessibilityLabel(Text(state.title))
+        } else {
         LayerMotion(layerMotion) {
             if style == .logo {
                 LogoAvatar(kind: kind, state: state, size: size)
-            } else if style.isExtra {
-                ExtraAvatar(seed: seed, state: state, style: style, size: size, animated: animated, stillTime: stillTime)
             } else {
                 Canvas { gc, sz in
                     var g = gc
@@ -59,6 +64,7 @@ struct AvatarView: View {
             }
         }
         .accessibilityLabel(Text(state.title))
+        }
     }
 
     private var layerMotion: LayerMotionKind {

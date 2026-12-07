@@ -639,35 +639,33 @@ struct ExtraAvatar: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var since = Date.distantPast
+    @State private var now = Date()
+    @State private var windowVisible = true
 
     private var ava: AvaState { AvaState(state) }
+    private func frame(_ now: Date?) -> some View {
+        guard let now else { return canvas(time: stillTime ?? (2.2 + offset), sinceChange: 5) }
+        return canvas(time: fmod(now.timeIntervalSinceReferenceDate, 7200) + offset, sinceChange: min(5, now.timeIntervalSince(since)))
+    }
     private var offset: Double { Double(seed % 997) / 997 * 6 }
 
     var body: some View {
-        let live = animated && !reduceMotion
-        Group {
-            if live {
-                // Busy states tick at 30 fps, calm ones at 12 fps, a stopped avatar does not tick at all.
-                TimelineView(.animation(minimumInterval: interval, paused: ava == .stopped)) { ctx in
-                    let now = ctx.date
-                    canvas(time: fmod(now.timeIntervalSinceReferenceDate, 7200) + offset,
-                           sinceChange: min(5, now.timeIntervalSince(since)))
+        let tick = AvatarTick.interval(busy: ava == .working || ava == .attention, stopped: ava == .stopped,
+                                       visible: windowVisible, animated: animated, reduceMotion: reduceMotion)
+        // Not a TimelineView: below ~0.25 s it drives the whole window at the display rate whatever interval is asked.
+        frame(animated && !reduceMotion ? now : nil)
+            .task(id: tick) {
+                guard let tick else { return }
+                while !Task.isCancelled {
+                    now = Date()
+                    try? await Task.sleep(for: .seconds(tick))
                 }
-            } else {
-                canvas(time: stillTime ?? (2.2 + offset), sinceChange: 5)
             }
-        }
         .frame(width: size, height: size)
         // Without a plate the figure needs a soft edge to read on bright wallpapers.
         .shadow(color: .black.opacity(0.35), radius: max(1, size * 0.025), y: size * 0.02)
+        .background(WindowVisibility(visible: $windowVisible))
         .onChange(of: state) { since = Date() }
-    }
-
-    private var interval: Double {
-        switch ava {
-        case .working, .attention: return 1.0 / 30
-        default: return 1.0 / 12
-        }
     }
 
     private func canvas(time: Double, sinceChange: Double) -> some View {
@@ -678,5 +676,35 @@ struct ExtraAvatar: View {
             AvatarStylesExtra.draw(&g, size: sz, style: style, time: time, sinceChange: sinceChange, state: ava, hue: hue, variant: variant)
         }
         .frame(width: size, height: size)
+    }
+}
+
+
+/// Reports whether the window that holds the view is on screen (not ordered out, not covered, not on another Space).
+private struct WindowVisibility: NSViewRepresentable {
+    @Binding var visible: Bool
+
+    func makeNSView(context: Context) -> ProbeView {
+        let v = ProbeView()
+        v.onChange = { visible = $0 }
+        return v
+    }
+
+    func updateNSView(_ v: ProbeView, context: Context) { v.onChange = { visible = $0 } }
+
+    final class ProbeView: NSView {
+        var onChange: (Bool) -> Void = { _ in }
+
+        override func viewDidMoveToWindow() {
+            NotificationCenter.default.removeObserver(self)
+            guard let w = window else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSWindow.didChangeOcclusionStateNotification, object: w)
+            changed()
+        }
+
+        @objc private func changed() {
+            let v = window?.occlusionState.contains(.visible) ?? false
+            DispatchQueue.main.async { [onChange] in onChange(v) }
+        }
     }
 }
